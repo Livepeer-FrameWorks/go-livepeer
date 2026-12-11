@@ -973,6 +973,28 @@ func (s *LivepeerServer) registerHTTPIngest(ctx context.Context, reqURL *url.URL
 	return cxn, mid, 0, nil
 }
 
+// readPushBody reads a push's segment within pushBodyReadTimeout, or within
+// the request's deadlineMs when that is longer. A read past that limit fails
+// with an error wrapping os.ErrDeadlineExceeded. The read deadline is cleared
+// once the body is read: left in place, its expiry would fail the server's
+// background read of the idle connection and cancel the request's context
+// while the segment is processed.
+func readPushBody(w http.ResponseWriter, r *http.Request, cfg *ingestJobConfig) ([]byte, error) {
+	limit := pushBodyReadTimeout
+	if cfg != nil {
+		if d := time.Duration(cfg.DeadlineMs) * time.Millisecond; d > limit {
+			limit = d
+		}
+	}
+	rc := http.NewResponseController(w)
+	deadlineSet := rc.SetReadDeadline(time.Now().Add(limit)) == nil
+	body, err := common.ReadAtMost(r.Body, common.MaxSegSize)
+	if deadlineSet {
+		_ = rc.SetReadDeadline(time.Time{})
+	}
+	return body, err
+}
+
 // HandlePush processes request for HTTP ingest
 func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 	errorOut := func(status int, s string, params ...interface{}) {
@@ -1005,12 +1027,19 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := common.ReadAtMost(r.Body, common.MaxSegSize)
+	body, err := readPushBody(w, r, ingestConfig)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		errorOut(http.StatusRequestTimeout, `Timed out reading http request body after %s: %s`, time.Since(start), err.Error())
+		return
+	}
 	if err != nil {
 		errorOut(http.StatusInternalServerError, `Error reading http request body: %s`, err.Error())
 		return
 	}
 	r.Body.Close()
+	// The segment budget starts once the whole body is in: it bounds the
+	// gateway's work, while the edge's upload time is bounded by readPushBody.
+	received := time.Now()
 	r.URL = &url.URL{Scheme: "http", Host: r.Host, Path: r.URL.Path}
 
 	// Determine the input format the request is claiming to have
@@ -1034,8 +1063,8 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 	sliceFromStr := r.Header.Get("Content-Slice-From")
 	sliceToStr := r.Header.Get("Content-Slice-To")
 
-	clog.Infof(ctx, "Got push request at url=%s ua=%s addr=%s bytes=%d dur=%s resolution=%s slice-from=%s slice-to=%s", r.URL.String(), r.UserAgent(),
-		remoteAddr, len(body), r.Header.Get("Content-Duration"), r.Header.Get("Content-Resolution"), sliceFromStr, sliceToStr)
+	clog.Infof(ctx, "Got push request at url=%s ua=%s addr=%s bytes=%d upload=%s dur=%s resolution=%s slice-from=%s slice-to=%s", r.URL.String(), r.UserAgent(),
+		remoteAddr, len(body), received.Sub(start), r.Header.Get("Content-Duration"), r.Header.Get("Content-Resolution"), sliceFromStr, sliceToStr)
 	var sliceFromDur time.Duration
 	if valMs, err := strconv.ParseUint(sliceFromStr, 10, 64); err == nil {
 		sliceFromDur = time.Duration(valMs) * time.Millisecond
@@ -1176,11 +1205,11 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 	if ingestConfig != nil {
 		requestDeadlineMs = ingestConfig.DeadlineMs
 	}
-	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, received)
 	if seg.SeqNo == 0 || cxn.sessManager.sessionSetupPending() {
-		budget = resolveSessionSetupBudget(cxn.params, requestDeadlineMs, seg.Duration, start)
+		budget = resolveSessionSetupBudget(cxn.params, requestDeadlineMs, seg.Duration, received)
 		clog.Infof(ctx, "Segment pays for an orchestrator session setup seqNo=%d budget=%s processing=%s",
-			seq, budget.total, budget.processingDeadline().Sub(start))
+			seq, budget.total, budget.processingDeadline().Sub(received))
 	}
 	urls, err := cxn.processSegmentDeduped(ctx, seg, &segPar, budget)
 	if err != nil {

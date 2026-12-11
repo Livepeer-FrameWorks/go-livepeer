@@ -36,7 +36,9 @@ Every segment pushed to `/live/<manifest>/<seq>.<ext>` gets a response budget `B
 
 ### Where `B` comes from
 
-`deadlineMs` is an integer number of milliseconds, `0..3600000`, measured from when the gateway receives the push. `0` or absent means "not set".
+`deadlineMs` is an integer number of milliseconds, `0..3600000`, measured from when the gateway has received the push's whole request body. `0` or absent means "not set".
+
+`B` bounds the gateway's own work, not the edge's upload: a 1.5 MB segment from an edge with a 6 Mbit/s path takes about 2 s to arrive, which would leave a 2 s segment's 3 s budget about 0.5 s for transcoding if it counted. Reading the body has its own limit instead: 10 s, or the request's `deadlineMs` when that is longer. A body that has not fully arrived by then is answered `408` and never transcoded. An edge therefore waits for the answer `B` from the end of its upload, plus its own margin; MistProcLivepeer's response wait starts when it has written the last byte of the body and lasts `deadlineMs + 1 s`, rounded up to whole seconds.
 
 1. `deadlineMs` in this request's `Livepeer-Transcode-Configuration` JSON header, when set. If the stream also has an authoritative `deadlineMs`, the smaller one wins.
 2. Otherwise the stream's `deadlineMs`: the auth webhook response field `deadlineMs` when an auth webhook is configured, or the first request's header value when it is not. It is fixed for the life of the stream.

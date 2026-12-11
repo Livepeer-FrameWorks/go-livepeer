@@ -14,7 +14,8 @@ import (
 // Segment response budget.
 //
 // Every HTTP-ingest segment gets a budget B: the time the edge waits for this
-// push before it gives up. The gateway spends B on upload, transcode and
+// push's answer before it gives up, counted from when the gateway has read the
+// whole request body (see pushBodyReadTimeout for the upload itself). The gateway spends B on upload, transcode and
 // rendition download across every orchestrator it tries, and answers with a
 // definitive 503 segmentResponseMargin before B runs out when it has no
 // result. Processing runs detached from the HTTP request, so a re-POST of the
@@ -275,3 +276,10 @@ func (t badInputTracker) orchs(msg string) []string {
 	}
 	return out
 }
+
+// pushBodyReadTimeout bounds how long the gateway reads a push's request
+// body; a request deadlineMs longer than it extends it. The segment budget
+// starts once the body is read, so a slow upload does not eat into the time
+// for transcoding, and this limit keeps a stalled upload from holding a push
+// open without end.
+var pushBodyReadTimeout = 10 * time.Second
