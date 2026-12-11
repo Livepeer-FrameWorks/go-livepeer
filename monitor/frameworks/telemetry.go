@@ -10,6 +10,7 @@ package frameworks
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/Livepeer-FrameWorks/monorepo/pkg/telemetryspool"
 	"github.com/google/uuid"
@@ -165,7 +166,7 @@ func Init(ctx context.Context) error {
 		q := spool
 		w := startSpoolWriter(ctx, q.Enqueue)
 		writer = w
-		go q.Run(ctx, func(ctx context.Context, raw []byte) error {
+		go startDelivery(ctx, q, w.wake, func(ctx context.Context, raw []byte) error {
 			var event pb.GatewayTelemetryEvent
 			if err := proto.Unmarshal(raw, &event); err != nil {
 				return err
@@ -173,7 +174,7 @@ func Init(ctx context.Context) error {
 			sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
 			return c.SendGatewayTelemetryContext(sendCtx, &event)
-		}, func(err error) { glog.Warningf("frameworks telemetry delivery pending: %v", err) })
+		}, w.deliveryFailed)
 		go func() {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
@@ -183,6 +184,7 @@ func Init(ctx context.Context) error {
 					return
 				case <-ticker.C:
 				}
+				w.logDropSummary()
 				count, _, dropped := q.Stats()
 				dropped += w.dropped.Load()
 				send(ctx, &pb.GatewayTelemetryEvent{Timestamp: timestamppb.Now(), GatewayId: ident.gatewayID, GatewayRegion: ident.gatewayRegion, ClusterId: ident.clusterID, ClusterOwnerTenantId: ident.clusterOwnerTenantID, Payload: &pb.GatewayTelemetryEvent_ObserverReport{ObserverReport: &pb.OrchestratorObserverReport{ReportKind: "heartbeat", CadenceSeconds: 60, QueueRecords: uint32(count), DroppedRecords: dropped, Healthy: true}}})
@@ -359,14 +361,35 @@ const spoolWriterQueue = 4096
 // segment and discovery paths that run within a segment's few-second budget,
 // while a spool write fsyncs the record and its directory under a lock the
 // delivery worker shares; on a busy disk that takes seconds. A full queue
-// drops the event and counts it in the heartbeat's dropped records. Once the
+// drops the event and counts it in the heartbeat's dropped records; so does a
+// spool at its bound. Drops and failed deliveries are counted, not logged per
+// event, and logDropSummary reports them once per heartbeat. Once the
 // context ends (gateway shutdown) the goroutine drains what was queued and
 // exits; segments still in flight emit after that, and offer writes those
 // directly so the spool keeps them for the next start.
 type spoolWriter struct {
-	events  chan spoolEvent
+	events chan spoolEvent
+	// dropped counts events refused because the queue was full.
 	dropped atomic.Uint64
 	write   func(spoolEvent)
+	// wake tells the delivery loop that a record was spooled.
+	wake chan struct{}
+	// spoolFull counts events the spool refused at its bound; writeFailed
+	// counts events it could not persist for another reason, the latest of
+	// which is lastErr.
+	spoolFull   atomic.Uint64
+	writeFailed atomic.Uint64
+	// deliveries counts failed delivery attempts, the latest of which is
+	// lastDeliveryErr.
+	deliveries      atomic.Uint64
+	lastErr         atomic.Value
+	lastDeliveryErr atomic.Value
+	// summary holds the counters as of the previous logDropSummary.
+	summary struct {
+		sync.Mutex
+		at                                          time.Time
+		dropped, spoolFull, writeFailed, deliveries uint64
+	}
 	// mu orders offer's queueing against the goroutine's exit: after stopped
 	// is set nothing is queued, so the final drain sees every queued event.
 	mu      sync.Mutex
@@ -379,10 +402,21 @@ type spoolEvent struct {
 }
 
 func startSpoolWriter(ctx context.Context, enqueue func(id string, raw []byte) error) *spoolWriter {
-	w := &spoolWriter{events: make(chan spoolEvent, spoolWriterQueue)}
+	w := &spoolWriter{events: make(chan spoolEvent, spoolWriterQueue), wake: make(chan struct{}, 1)}
+	w.summary.at = time.Now()
 	w.write = func(e spoolEvent) {
-		if err := enqueue(e.id, e.raw); err != nil {
-			glog.Warningf("frameworks telemetry spool enqueue failed: %v", err)
+		err := enqueue(e.id, e.raw)
+		switch {
+		case err == nil:
+			select {
+			case w.wake <- struct{}{}:
+			default:
+			}
+		case errors.Is(err, telemetryspool.ErrFull):
+			w.spoolFull.Add(1)
+		default:
+			w.writeFailed.Add(1)
+			w.lastErr.Store(err.Error())
 		}
 	}
 	go func() {
@@ -418,11 +452,136 @@ func (w *spoolWriter) offer(e spoolEvent) {
 	select {
 	case w.events <- e:
 	default:
-		if w.dropped.Add(1) == 1 {
-			glog.Warningf("frameworks telemetry: spool queue full; dropping events")
-		}
+		w.dropped.Add(1)
 	}
 	w.mu.Unlock()
+}
+
+// warnf logs the writer's summaries.
+var warnf = glog.Warningf
+
+// deliveryFailed counts one failed delivery attempt; the record stays spooled.
+func (w *spoolWriter) deliveryFailed(err error) {
+	w.deliveries.Add(1)
+	w.lastDeliveryErr.Store(err.Error())
+}
+
+// logDropSummary logs the events dropped and the delivery attempts that
+// failed since its previous call, and nothing when there were none.
+func (w *spoolWriter) logDropSummary() {
+	w.summary.Lock()
+	defer w.summary.Unlock()
+	now := time.Now()
+	interval := now.Sub(w.summary.at).Round(time.Second)
+	dropped, spoolFull, writeFailed, deliveries := w.dropped.Load(), w.spoolFull.Load(), w.writeFailed.Load(), w.deliveries.Load()
+	queueFull := dropped - w.summary.dropped
+	full := spoolFull - w.summary.spoolFull
+	failed := writeFailed - w.summary.writeFailed
+	if total := queueFull + full + failed; total > 0 {
+		lastErr, _ := w.lastErr.Load().(string)
+		warnf("frameworks telemetry dropped %d events in the last %s (spool full: %d, writer queue full: %d, spool write failed: %d, last write error: %q)",
+			total, interval, full, queueFull, failed, lastErr)
+	}
+	if n := deliveries - w.summary.deliveries; n > 0 {
+		lastErr, _ := w.lastDeliveryErr.Load().(string)
+		warnf("frameworks telemetry delivery failed %d times in the last %s; the records stay spooled (last error: %q)", n, interval, lastErr)
+	}
+	w.summary.at = now
+	w.summary.dropped, w.summary.spoolFull, w.summary.writeFailed, w.summary.deliveries = dropped, spoolFull, writeFailed, deliveries
+}
+
+// deliveryWorkers is how many spooled records are sent to Decklog at once.
+// Decklog answers SendGatewayTelemetry after its Kafka publish, about 50 ms in
+// production, so one record at a time delivers about 20 records/s, while a
+// busy gateway emits about 56/s, mostly discovery observations and candidate
+// decisions. 16 concurrent sends deliver about 300/s.
+const deliveryWorkers = 16
+
+// deliveryBatch is how many records one pass over the spool sends.
+const deliveryBatch = 256
+
+// startDelivery sends spooled records, oldest first, until ctx ends, and
+// acknowledges each one Decklog accepted. A record whose delivery fails stays
+// spooled for the next pass, and onError is told. A full batch is followed by
+// the next one at once; otherwise the loop waits up to a second for wake. A
+// pass that delivered nothing backs off, doubling up to 30 s, without
+// listening to wake, so an unreachable Decklog is not retried for every new
+// event.
+func startDelivery(ctx context.Context, q *telemetryspool.Queue, wake <-chan struct{}, deliver func(context.Context, []byte) error, onError func(error)) {
+	const maxBackoff = 30 * time.Second
+	backoff := time.Second
+	for ctx.Err() == nil {
+		rows, err := q.Pending(deliveryBatch)
+		delivered := 0
+		if err == nil {
+			delivered = deliverBatch(ctx, q, rows, deliver, onError)
+		} else {
+			onError(fmt.Errorf("read telemetry spool: %w", err))
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		failedPass := err != nil || (len(rows) > 0 && delivered == 0)
+		if !failedPass {
+			backoff = time.Second
+			if len(rows) == deliveryBatch {
+				continue
+			}
+		}
+		delay, waitWake := time.Second, wake
+		if failedPass {
+			delay, waitWake = backoff, nil
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-waitWake:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// deliverBatch sends rows on deliveryWorkers goroutines and returns how many
+// were delivered and acknowledged.
+func deliverBatch(ctx context.Context, q *telemetryspool.Queue, rows []telemetryspool.Record, deliver func(context.Context, []byte) error, onError func(error)) int {
+	var delivered atomic.Int32
+	next := make(chan telemetryspool.Record)
+	var wg sync.WaitGroup
+	for i := 0; i < deliveryWorkers && i < len(rows); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for row := range next {
+				err := deliver(ctx, row.Payload)
+				if err == nil {
+					err = q.Ack(row)
+				}
+				if err != nil {
+					if ctx.Err() == nil {
+						onError(err)
+					}
+					continue
+				}
+				delivered.Add(1)
+			}
+		}()
+	}
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- row
+	}
+	close(next)
+	wg.Wait()
+	return int(delivered.Load())
 }
 
 // send hands the event to the spool writer, which persists it before the
