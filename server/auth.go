@@ -54,6 +54,11 @@ var ingestAuthHTTPClient = &http.Client{
 	},
 }
 
+// authWebhookHTTPClient bounds the legacy auth webhook call (RTMP publish and
+// /recordings) with the same timeouts as the HTTP-ingest webhook, so a hanging
+// webhook ends as an outage instead of holding the request open.
+var authWebhookHTTPClient = ingestAuthHTTPClient
+
 type authWebhookRequest struct {
 	URL               string               `json:"url"`
 	Profiles          []ffmpeg.JsonProfile `json:"profiles,omitempty"`
@@ -201,7 +206,7 @@ func authenticateStream(authURL *url.URL, incomingRequestURL string, transcodeCo
 		return nil, err
 	}
 
-	resp, err := http.Post(authURL.String(), "application/json", bytes.NewBuffer(jsonValue))
+	resp, err := authWebhookHTTPClient.Post(authURL.String(), "application/json", bytes.NewBuffer(jsonValue))
 	if err != nil {
 		return nil, authWebhookUnavailable(err)
 	}

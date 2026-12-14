@@ -121,6 +121,26 @@ func TestAuthenticateStreamMarksOnlyWebhookOutageUnavailable(t *testing.T) {
 	}
 }
 
+func TestAuthenticateStreamBoundsHangingWebhookAsUnavailable(t *testing.T) {
+	originalClient := authWebhookHTTPClient
+	authWebhookHTTPClient = &http.Client{Timeout: 100 * time.Millisecond}
+	t.Cleanup(func() { authWebhookHTTPClient = originalClient })
+
+	authURL := mustParseUrl(t, authWebhookOutcome(t, "hang", nil))
+	done := make(chan error, 1)
+	go func() {
+		_, err := authenticateStream(authURL, "rtmp://gateway/live/stream", nil, "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		require.ErrorIs(t, err, errAuthWebhookUnavailable)
+	case <-time.After(2 * time.Second):
+		t.Fatal("authenticateStream did not return within 2s for a hanging webhook")
+	}
+}
+
 func TestRecordingsAnswersAuthWebhookOutageWith503AndRefusalWith403(t *testing.T) {
 	drivers.Testing = true
 	for _, tc := range authWebhookOutcomeCases {
