@@ -21,6 +21,27 @@ const LIVERPEER_TRANSCODE_CONFIG_HEADER = "Livepeer-Transcode-Configuration"
 
 const ingestAuthTimeout = 5 * time.Second
 
+// errAuthWebhookUnavailable marks an auth webhook call that ended without an
+// answer from the webhook: a transport error, a timeout, a cut response or a
+// 5xx. Only an explicit non-5xx answer is a refusal of the stream; an outage is
+// reported to the caller as retryable so a short webhook outage does not end
+// the stream's transcoding.
+var errAuthWebhookUnavailable = errors.New("auth webhook unavailable")
+
+func authWebhookUnavailable(err error) error {
+	return fmt.Errorf("%w: %v", errAuthWebhookUnavailable, err)
+}
+
+// authWebhookStatusError classifies a non-200 webhook answer: a 5xx is an
+// outage of the webhook, every other status is the webhook's refusal.
+func authWebhookStatusError(status int, body []byte) error {
+	err := fmt.Errorf("status=%d error=%s", status, string(body))
+	if status >= http.StatusInternalServerError {
+		return authWebhookUnavailable(err)
+	}
+	return err
+}
+
 var ingestAuthHTTPClient = &http.Client{
 	Timeout: ingestAuthTimeout,
 	Transport: &http.Transport{
@@ -106,21 +127,21 @@ func authenticateIngestStream(authURL *url.URL, incomingRequestURL string, cfg *
 	httpReq.Header.Set("Content-Type", "application/json")
 	resp, err := ingestAuthHTTPClient.Do(httpReq)
 	if err != nil {
-		return nil, err
+		return nil, authWebhookUnavailable(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		rbody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxIngestAuthBody+1))
 		if readErr != nil {
-			return nil, readErr
+			return nil, authWebhookUnavailable(readErr)
 		}
-		return nil, fmt.Errorf("status=%d error=%s", resp.StatusCode, string(rbody))
+		return nil, authWebhookStatusError(resp.StatusCode, rbody)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxIngestAuthBody+1))
 	if err != nil {
-		return nil, err
+		return nil, authWebhookUnavailable(err)
 	}
 	if len(body) > maxIngestAuthBody {
 		return nil, fmt.Errorf("ingest auth response exceeds %d bytes", maxIngestAuthBody)
@@ -182,13 +203,16 @@ func authenticateStream(authURL *url.URL, incomingRequestURL string, transcodeCo
 
 	resp, err := http.Post(authURL.String(), "application/json", bytes.NewBuffer(jsonValue))
 	if err != nil {
-		return nil, err
+		return nil, authWebhookUnavailable(err)
 	}
 
 	rbody, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if err != nil {
+		return nil, authWebhookUnavailable(err)
+	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("status=%d error=%s", resp.StatusCode, string(rbody))
+		return nil, authWebhookStatusError(resp.StatusCode, rbody)
 	}
 	if len(rbody) == 0 {
 		return nil, nil

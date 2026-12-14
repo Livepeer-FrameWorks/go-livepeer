@@ -83,6 +83,8 @@ The push answers `422` only when the segment itself is at fault:
 
 Orchestrator failures, an exhausted attempt count, an exhausted budget and an empty orchestrator pool answer `503`.
 
+The auth webhook refuses a stream only with an explicit answer: any non-`200` status below `500`, or a `200` whose body is not a valid auth response, answers the push (and the session warm-up) `403`. A webhook the gateway cannot reach, one that does not answer within the auth timeout, a cut response and a `5xx` answer `503`, so a client retries the segment instead of treating a webhook outage as a refusal. `/recordings` maps the same outage to `503`.
+
 ### Payment cost of hedging
 
 A hedge is a normal paid submission to a second orchestrator, sized like any submission (the estimated fee of the segment's renditions). The cancelled submission keeps whatever it was paid. Hedging therefore adds at most one extra segment payment per segment, and only for segments whose first orchestrator was slower than its own p90 (or than 0.6 x segment duration).

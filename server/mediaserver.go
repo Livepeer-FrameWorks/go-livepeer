@@ -398,6 +398,10 @@ func createStreamIDHandler(_ctx context.Context, s *LivepeerServer, ingest *http
 		} else {
 			resp, err = authenticateStream(AuthWebhookURL, url.String(), nil, "")
 		}
+		if errors.Is(err, errAuthWebhookUnavailable) {
+			clog.Errorf(ctx, "Auth webhook unavailable for streamID url=%s err=%q", url.String(), err)
+			return nil, errAuthWebhookUnavailable
+		}
 		if err != nil {
 			clog.Errorf(ctx, fmt.Sprintf("Forbidden: Authentication denied for streamID url=%s err=%q", url.String(), err))
 			return nil, errForbidden
@@ -872,6 +876,9 @@ func (s *LivepeerServer) registerHTTPIngest(ctx context.Context, reqURL *url.URL
 	if err != nil {
 		if errors.Is(err, errForbidden) {
 			return nil, mid, http.StatusForbidden, fmt.Errorf("Could not create stream ID: url=%s", reqURL)
+		}
+		if errors.Is(err, errAuthWebhookUnavailable) {
+			return nil, mid, http.StatusServiceUnavailable, fmt.Errorf("Could not create stream ID: auth webhook unavailable url=%s", reqURL)
 		}
 		return nil, mid, http.StatusInternalServerError, fmt.Errorf("Could not create stream ID: url=%s", reqURL)
 	}
@@ -1525,7 +1532,9 @@ func (s *LivepeerServer) HandleRecordings(w http.ResponseWriter, r *http.Request
 		fromCache = true
 	} else if resp, err = authenticateStream(AuthWebhookURL, r.URL.String(), nil, ""); err != nil {
 		glog.Errorf("Authentication denied for url=%s err=%q", r.URL.String(), err)
-		if strings.Contains(err.Error(), "not found") {
+		if errors.Is(err, errAuthWebhookUnavailable) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		} else if strings.Contains(err.Error(), "not found") {
 			w.WriteHeader(http.StatusNotFound)
 		} else {
 			w.WriteHeader(http.StatusForbidden)

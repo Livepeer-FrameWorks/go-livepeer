@@ -1088,7 +1088,8 @@ func TestPush_ForAuthWebhookFailure(t *testing.T) {
 
 	body, err := ioutil.ReadAll(resp.Body)
 	require.Nil(t, err)
-	assert.Equal(http.StatusForbidden, resp.StatusCode)
+	// A webhook the gateway cannot reach is no refusal of the stream.
+	assert.Equal(http.StatusServiceUnavailable, resp.StatusCode)
 	assert.Contains(strings.TrimSpace(string(body)), "Could not create stream ID")
 }
 
