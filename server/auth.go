@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/golang/glog"
@@ -27,6 +28,76 @@ const ingestAuthTimeout = 5 * time.Second
 // reported to the caller as retryable so a short webhook outage does not end
 // the stream's transcoding.
 var errAuthWebhookUnavailable = errors.New("auth webhook unavailable")
+
+// authWebhookOutageCooldown is how long a webhook URL that gave no answer is
+// asked after the other replicas instead of first.
+const authWebhookOutageCooldown = 30 * time.Second
+
+// authWebhookOutages records, per webhook URL, until when it is asked last.
+var authWebhookOutages = struct {
+	sync.Mutex
+	until map[string]time.Time
+}{until: map[string]time.Time{}}
+
+func forgetAuthWebhookOutages() {
+	authWebhookOutages.Lock()
+	defer authWebhookOutages.Unlock()
+	authWebhookOutages.until = map[string]time.Time{}
+}
+
+// authWebhookCandidates returns the webhook URLs to ask for authURL, in order.
+// The configured AuthWebhookURL brings its AuthWebhookFallbackURLs, with every
+// replica that gave no answer within the cooldown moved behind the others, so
+// only the first stream after a replica went silent waits out its timeout.
+// Any other URL is asked alone.
+func authWebhookCandidates(authURL *url.URL) []*url.URL {
+	if authURL != AuthWebhookURL || len(AuthWebhookFallbackURLs) == 0 {
+		return []*url.URL{authURL}
+	}
+	now := time.Now()
+	authWebhookOutages.Lock()
+	defer authWebhookOutages.Unlock()
+	answering := make([]*url.URL, 0, 1+len(AuthWebhookFallbackURLs))
+	var silent []*url.URL
+	for _, u := range append([]*url.URL{authURL}, AuthWebhookFallbackURLs...) {
+		if authWebhookOutages.until[u.String()].After(now) {
+			silent = append(silent, u)
+		} else {
+			answering = append(answering, u)
+		}
+	}
+	return append(answering, silent...)
+}
+
+func recordAuthWebhookOutcome(u *url.URL, err error) {
+	authWebhookOutages.Lock()
+	defer authWebhookOutages.Unlock()
+	if errors.Is(err, errAuthWebhookUnavailable) {
+		authWebhookOutages.until[u.String()] = time.Now().Add(authWebhookOutageCooldown)
+	} else {
+		delete(authWebhookOutages.until, u.String())
+	}
+}
+
+// withAuthWebhookFailover asks each candidate of authURL until one answers. An
+// answer, a refusal included, is the webhook's decision and ends the search;
+// only an outage moves on to the next replica.
+func withAuthWebhookFailover[T any](authURL *url.URL, call func(*url.URL) (T, error)) (T, error) {
+	candidates := authWebhookCandidates(authURL)
+	var res T
+	var err error
+	for i, u := range candidates {
+		res, err = call(u)
+		recordAuthWebhookOutcome(u, err)
+		if !errors.Is(err, errAuthWebhookUnavailable) {
+			return res, err
+		}
+		if i+1 < len(candidates) {
+			glog.Warningf("Auth webhook authURL=%s gave no answer, asking authURL=%s: %v", u.Redacted(), candidates[i+1].Redacted(), err)
+		}
+	}
+	return res, err
+}
 
 func authWebhookUnavailable(err error) error {
 	return fmt.Errorf("%w: %v", errAuthWebhookUnavailable, err)
@@ -124,8 +195,13 @@ func authenticateIngestStream(authURL *url.URL, incomingRequestURL string, cfg *
 	if err != nil {
 		return nil, err
 	}
+	return withAuthWebhookFailover(authURL, func(u *url.URL) (*ingestAuthResponse, error) {
+		return askIngestAuthWebhook(u, incomingRequestURL, jsonValue, started)
+	})
+}
 
-	httpReq, err := http.NewRequest(http.MethodPost, authURL.String(), bytes.NewBuffer(jsonValue))
+func askIngestAuthWebhook(authURL *url.URL, incomingRequestURL string, jsonValue []byte, started time.Time) (*ingestAuthResponse, error) {
+	httpReq, err := http.NewRequest(http.MethodPost, authURL.String(), bytes.NewReader(jsonValue))
 	if err != nil {
 		return nil, err
 	}
@@ -205,8 +281,13 @@ func authenticateStream(authURL *url.URL, incomingRequestURL string, transcodeCo
 	if err != nil {
 		return nil, err
 	}
+	return withAuthWebhookFailover(authURL, func(u *url.URL) (*authWebhookResponse, error) {
+		return askAuthWebhook(u, incomingRequestURL, jsonValue, started)
+	})
+}
 
-	resp, err := authWebhookHTTPClient.Post(authURL.String(), "application/json", bytes.NewBuffer(jsonValue))
+func askAuthWebhook(authURL *url.URL, incomingRequestURL string, jsonValue []byte, started time.Time) (*authWebhookResponse, error) {
+	resp, err := authWebhookHTTPClient.Post(authURL.String(), "application/json", bytes.NewReader(jsonValue))
 	if err != nil {
 		return nil, authWebhookUnavailable(err)
 	}

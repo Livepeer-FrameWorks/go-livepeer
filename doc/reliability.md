@@ -85,6 +85,8 @@ Orchestrator failures, an exhausted attempt count, an exhausted budget and an em
 
 The auth webhook refuses a stream only with an explicit answer: any non-`200` status below `500`, or a `200` whose body is not a valid auth response, answers the push (and the session warm-up) `403`. A webhook the gateway cannot reach, one that does not answer within the auth timeout, a cut response and a `5xx` answer `503`, so a client retries the segment instead of treating a webhook outage as a refusal. `/recordings` maps the same outage to `503`.
 
+`-authWebhookFallbackUrls` lists further replicas of the `-authWebhookUrl` service. When a webhook gives no answer (the outage cases above), the gateway asks the next one in order; an answer, a refusal included, ends the search, so a replica is never asked to overrule another's refusal. A replica that gave no answer is asked after the others for 30 s, so only the first stream after a replica went silent waits out its timeout. The push answers `503` only when every replica gave no answer.
+
 ### Payment cost of hedging
 
 A hedge is a normal paid submission to a second orchestrator, sized like any submission (the estimated fee of the segment's renditions). The cancelled submission keeps whatever it was paid. Hedging therefore adds at most one extra segment payment per segment, and only for segments whose first orchestrator was slower than its own p90 (or than 0.6 x segment duration).

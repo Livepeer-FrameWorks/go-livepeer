@@ -70,6 +70,10 @@ var BroadcastJobVideoProfiles = []ffmpeg.VideoProfile{ffmpeg.P240p30fps4x3, ffmp
 
 var AuthWebhookURL *url.URL
 
+// AuthWebhookFallbackURLs are further replicas of the AuthWebhookURL service,
+// tried in order when a webhook gives no answer (see authWebhookCandidates).
+var AuthWebhookFallbackURLs []*url.URL
+
 func PixelFormatNone() ffmpeg.PixelFormat {
 	return ffmpeg.PixelFormat{RawValue: ffmpeg.PixelFormatNone}
 }

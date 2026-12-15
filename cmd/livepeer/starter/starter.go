@@ -170,6 +170,7 @@ type LivepeerConfig struct {
 	OSAllowInternalCIDRs       *string
 	TrustedProxyCIDRs          *string
 	AuthWebhookURL             *string
+	AuthWebhookFallbackURLs    *string
 	LiveAIAuthWebhookURL       *string
 	LiveAITrickleHostForRunner *string
 	LiveRunnerAddr             *string
@@ -324,6 +325,7 @@ func DefaultLivepeerConfig() LivepeerConfig {
 
 	// API
 	defaultAuthWebhookURL := ""
+	defaultAuthWebhookFallbackURLs := ""
 	defaultOrchWebhookURL := ""
 	defaultMinLivepeerVersion := ""
 
@@ -455,8 +457,9 @@ func DefaultLivepeerConfig() LivepeerConfig {
 		TrustedProxyCIDRs:    &defaultTrustedProxyCIDRs,
 
 		// API
-		AuthWebhookURL: &defaultAuthWebhookURL,
-		OrchWebhookURL: &defaultOrchWebhookURL,
+		AuthWebhookURL:          &defaultAuthWebhookURL,
+		AuthWebhookFallbackURLs: &defaultAuthWebhookFallbackURLs,
+		OrchWebhookURL:          &defaultOrchWebhookURL,
 
 		// Versioning constraints
 		OrchMinLivepeerVersion: &defaultMinLivepeerVersion,
@@ -1639,6 +1642,14 @@ func StartLivepeer(ctx context.Context, cfg LivepeerConfig) {
 		glog.Info("Using auth webhook URL ", parsedUrl.Redacted())
 		server.AuthWebhookURL = parsedUrl
 	}
+	fallbackURLs, err := parseAuthWebhookFallbackURLs(*cfg.AuthWebhookFallbackURLs, server.AuthWebhookURL)
+	if err != nil {
+		glog.Exit("Error setting auth webhook fallback URLs ", err)
+	}
+	for _, u := range fallbackURLs {
+		glog.Info("Using auth webhook fallback URL ", u.Redacted())
+	}
+	server.AuthWebhookFallbackURLs = fallbackURLs
 
 	if *cfg.LiveAIAuthWebhookURL != "" {
 		parsedUrl, err := validateURL(*cfg.LiveAIAuthWebhookURL)
@@ -2262,6 +2273,36 @@ func validateURL(u string) (*url.URL, error) {
 		return nil, errors.New("URL should be HTTP or HTTPS")
 	}
 	return p, nil
+}
+
+// parseAuthWebhookFallbackURLs parses the comma-separated replicas asked after
+// primary. They are replicas of the primary's service, so they need a primary,
+// and a URL repeated or equal to the primary adds nothing.
+func parseAuthWebhookFallbackURLs(raw string, primary *url.URL) ([]*url.URL, error) {
+	var urls []*url.URL
+	seen := map[string]bool{}
+	if primary != nil {
+		seen[primary.String()] = true
+	}
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if primary == nil {
+			return nil, errors.New("authWebhookFallbackUrls needs authWebhookUrl")
+		}
+		u, err := validateURL(part)
+		if err != nil {
+			return nil, fmt.Errorf("%q: %w", part, err)
+		}
+		if seen[u.String()] {
+			continue
+		}
+		seen[u.String()] = true
+		urls = append(urls, u)
+	}
+	return urls, nil
 }
 
 func parseHeaderMap(raw string) map[string]string {

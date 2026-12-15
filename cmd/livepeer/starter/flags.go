@@ -144,6 +144,7 @@ func NewLivepeerConfig(fs *flag.FlagSet) LivepeerConfig {
 
 	// API
 	cfg.AuthWebhookURL = fs.String("authWebhookUrl", *cfg.AuthWebhookURL, "RTMP authentication webhook URL")
+	cfg.AuthWebhookFallbackURLs = fs.String("authWebhookFallbackUrls", *cfg.AuthWebhookFallbackURLs, "comma-separated further replicas of the authWebhookUrl service, asked in order when a webhook gives no answer")
 
 	// flags
 	cfg.TestOrchAvail = fs.Bool("startupAvailabilityCheck", *cfg.TestOrchAvail, "Set to false to disable the startup Orchestrator availability check on the configured serviceAddr")
