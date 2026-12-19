@@ -76,8 +76,8 @@ github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapp
 github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping v0.53.0/go.mod h1:cSgYe11MCNYunTnRXrKiR/tHc0eoKjICUuWpNZoVCOo=
 github.com/Livepeer-FrameWorks/lpms v0.0.0-20260901160736-966922d9d661 h1:JdEH8Cr+eGcqW9t2ckGWvlw924dPJqguj8Uio36beTc=
 github.com/Livepeer-FrameWorks/lpms v0.0.0-20260901160736-966922d9d661/go.mod h1:z5ROP1l5OzAKSoqVRLc34MjUdueil6wHSecQYV7llIw=
-github.com/Livepeer-FrameWorks/monorepo/pkg v0.0.0-20261210170737-6162a57f2d21 h1:jn0Rz9zP/ZYcbE50JgvyKivEkw/tjqfAdrBc/X8Kmv8=
-github.com/Livepeer-FrameWorks/monorepo/pkg v0.0.0-20261210170737-6162a57f2d21/go.mod h1:DI2k0MMKD5Dd+CZk26x7peZhXFg51CETD2XpSfFTans=
+github.com/Livepeer-FrameWorks/monorepo/pkg v0.0.0-20261219115236-ad5659bd82bd h1:TDPz6NjDXXrZk3O6CO3XShXjyDKdONtYi383vLugiGo=
+github.com/Livepeer-FrameWorks/monorepo/pkg v0.0.0-20261219115236-ad5659bd82bd/go.mod h1:DI2k0MMKD5Dd+CZk26x7peZhXFg51CETD2XpSfFTans=
 github.com/Masterminds/semver/v3 v3.2.1 h1:RN9w6+7QoMeJVGyfmbcgs28Br8cvmnucEXnY0rYXWg0=
 github.com/Masterminds/semver/v3 v3.2.1/go.mod h1:qvl/7zhW3nngYb5+80sSMF+FG2BjYrf8m9wsX0PNOMQ=
 github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
