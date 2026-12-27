@@ -65,19 +65,15 @@ func (sa *spySelectionAlgorithm) Select(ctx context.Context, addrs []ethcommon.A
 	return addrs[0]
 }
 
-// TestSelectUnknownSession_GroupsByServiceAddress verifies the candidate-level
-// identity model: two instances under the SAME on-chain service address but with
-// DIFFERENT payment recipients are presented to the probability algorithm as ONE
-// candidate (the service address, not the two recipients), and selection still
+// TestSelectUnknownSession_GroupsByRegisteredAddress verifies the candidate-level
+// identity model: two instances of the SAME registered orchestrator that run with
+// DIFFERENT node wallets are presented to the probability algorithm as ONE
+// candidate (the registered address, not the two wallets), and selection still
 // routes to the faster instance endpoint.
-func TestSelectUnknownSession_GroupsByServiceAddress(t *testing.T) {
-	service := pm.RandAddress()
+func TestSelectUnknownSession_GroupsByRegisteredAddress(t *testing.T) {
+	registered := pm.RandAddress()
 	mk := func(url string) *BroadcastSession {
-		s := StubBroadcastSession(url)
-		s.OrchestratorInfo.Address = service.Bytes()
-		// distinct recipients — must NOT split the service into two candidates
-		s.OrchestratorInfo.TicketParams.Recipient = pm.RandAddress().Bytes()
-		return s
+		return identitySession(url, pm.RandAddress(), registered)
 	}
 	slow := mk("https://slow.example:8935")
 	fast := mk("https://fast.example:8935")
@@ -92,11 +88,9 @@ func TestSelectUnknownSession_GroupsByServiceAddress(t *testing.T) {
 
 	got := sel.selectUnknownSession(context.Background())
 	require.NotNil(t, got)
-	// The probability universe collapsed both instances to the single service
-	// address — proving grouping is by service, not recipient.
-	require.Equal(t, []ethcommon.Address{ethcommon.BytesToAddress(service.Bytes())}, spy.gotAddrs)
+	require.Equal(t, []ethcommon.Address{registered}, spy.gotAddrs)
 	require.Equal(t, "https://fast.example:8935", got.Transcoder(),
-		"faster instance under the grouped service wins")
+		"faster instance under the registered orchestrator wins")
 }
 
 func TestProbabilitySelection_PerfWeightFavorsFastOrch(t *testing.T) {

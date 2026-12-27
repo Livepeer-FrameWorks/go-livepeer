@@ -251,7 +251,7 @@ func (dbo *DBOrchestratorPoolCache) GetOrchestrators(ctx context.Context, numOrc
 
 	pred := func(info *net.OrchestratorInfo) bool {
 		reject := func(reason string) bool {
-			frameworks.EmitFilterDecision(ctx, ethcommon.BytesToAddress(info.Address).Hex(), info.Transcoder, "local_policy", reason)
+			frameworks.EmitFilterDecision(ctx, ethcommon.BytesToAddress(info.RegisteredAddress()).Hex(), info.Transcoder, "local_policy", reason)
 			return false
 		}
 		// Return early if no ETH address is specified

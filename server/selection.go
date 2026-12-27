@@ -257,26 +257,14 @@ func (s *MinLSSelector) Clear() {
 }
 
 // candidateID is the identity used to GROUP a session for stake/price/perf
-// selection: the on-chain service (orchestrator) address. Stake in particular is
-// registry stake keyed by that address, and one service may run many instances.
-// It falls back to the payment recipient when the orchestrator did not advertise
-// an address (older orchestrators / off-chain stubs). This is only a selection
-// grouping key — payment still uses each session's own TicketParams.Recipient
-// downstream, and perf/suspension remain keyed by the concrete instance endpoint.
+// selection: the orchestrator's registered on-chain address. Stake and the
+// address-keyed performance scores are looked up by it, and one orchestrator
+// may run many instances, each with a node wallet of its own. This is only a
+// selection grouping key: perf/suspension remain keyed by the concrete instance
+// endpoint.
 func candidateID(sess *BroadcastSession) (ethcommon.Address, bool) {
-	info := sess.OrchestratorInfo
-	if info == nil {
-		return ethcommon.Address{}, false
-	}
-	if len(info.Address) > 0 {
-		if a := ethcommon.BytesToAddress(info.Address); a != (ethcommon.Address{}) {
-			return a, true
-		}
-	}
-	if tp := info.GetTicketParams(); tp != nil && len(tp.Recipient) > 0 {
-		return ethcommon.BytesToAddress(tp.Recipient), true
-	}
-	return ethcommon.Address{}, false
+	addr := ethcommon.BytesToAddress(sess.OrchestratorInfo.RegisteredAddress())
+	return addr, addr != (ethcommon.Address{})
 }
 
 // Use selection algorithm to select from unknownSessions

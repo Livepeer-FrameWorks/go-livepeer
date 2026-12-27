@@ -155,9 +155,11 @@ func (o *orchestratorPool) GetOrchestrators(ctx context.Context, numOrchestrator
 	// the assumption that all orchestrators support capability discovery.
 	legacyCapsOnly := caps.LegacyOnly()
 
+	// An entry may name the registered address or the wallet a node runs with.
 	isBlacklisted := func(info *net.OrchestratorInfo) bool {
+		registered, node := hex.EncodeToString(info.RegisteredAddress()), hex.EncodeToString(info.Address)
 		for _, blacklisted := range o.orchBlacklist {
-			if strings.TrimPrefix(blacklisted, "0x") == strings.ToLower(hex.EncodeToString(info.Address)) {
+			if entry := strings.TrimPrefix(blacklisted, "0x"); entry == registered || entry == node {
 				return true
 			}
 		}
@@ -358,7 +360,7 @@ func (o *orchestratorPool) GetOrchestrators(ctx context.Context, numOrchestrator
 		var discoveryResults []map[string]string
 		for _, o := range ods {
 			discoveryResults = append(discoveryResults, map[string]string{
-				"address":    hexutil.Encode(o.RemoteInfo.Address),
+				"address":    hexutil.Encode(o.RemoteInfo.RegisteredAddress()),
 				"url":        o.RemoteInfo.Transcoder,
 				"latency_ms": strconv.FormatInt(o.LocalInfo.Latency.Milliseconds(), 10),
 			})
@@ -396,7 +398,7 @@ func (o *orchestratorPool) pollOrchestratorInfo(ctx context.Context) {
 // orchestrator URLs and the nodes they advertise, far fewer than this.
 const maxLearnedOrchAddrs = 4096
 
-// learnedOrchAddrs maps an orchestrator URL to the address its most recent
+// learnedOrchAddrs maps an orchestrator URL to the registered address its most recent
 // response carried. Both discovery paths build each call's descriptors from
 // URLs alone, so this process-wide map is what attributes a later failed call
 // against the same URL to the orchestrator's identity.
@@ -405,7 +407,7 @@ var learnedOrchAddrs = struct {
 	byURL map[string]string
 }{byURL: map[string]string{}}
 
-// knownOrchAddr returns the orchestrator address for a discovery call: the
+// knownOrchAddr returns the registered orchestrator address for a discovery call: the
 // one this response carries (which it also records for the URL), else the
 // descriptor's cached response, else the address last learned for the URL.
 // It returns "" for an orchestrator that has never answered with an address.
@@ -414,8 +416,8 @@ func knownOrchAddr(od common.OrchestratorDescriptor, info *net.OrchestratorInfo)
 	if od.LocalInfo != nil && od.LocalInfo.URL != nil {
 		key = od.LocalInfo.URL.String()
 	}
-	if info != nil && len(info.Address) > 0 {
-		addr := hexutil.Encode(info.Address)
+	if registered := info.RegisteredAddress(); len(registered) > 0 {
+		addr := hexutil.Encode(registered)
 		if key != "" {
 			learnedOrchAddrs.Lock()
 			if _, ok := learnedOrchAddrs.byURL[key]; ok || len(learnedOrchAddrs.byURL) < maxLearnedOrchAddrs {
@@ -425,8 +427,8 @@ func knownOrchAddr(od common.OrchestratorDescriptor, info *net.OrchestratorInfo)
 		}
 		return addr
 	}
-	if od.RemoteInfo != nil && len(od.RemoteInfo.Address) > 0 {
-		return hexutil.Encode(od.RemoteInfo.Address)
+	if registered := od.RemoteInfo.RegisteredAddress(); len(registered) > 0 {
+		return hexutil.Encode(registered)
 	}
 	if key == "" {
 		return ""

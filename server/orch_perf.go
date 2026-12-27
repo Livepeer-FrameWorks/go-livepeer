@@ -104,7 +104,7 @@ func perfKey(region, workload, capKey, endpoint string) string {
 }
 
 // perfMeta carries the attribution identities recorded alongside an endpoint's
-// performance: the on-chain service address and payment recipient (both wallet
+// performance: the registered on-chain address and payment recipient (both wallet
 // identities) and the resolved IP. None of these are the endpoint's identity.
 type perfMeta struct {
 	serviceAddr      string
@@ -307,7 +307,7 @@ func recordOrchPerf(sess *BroadcastSession, seg *stream.HLSSegment, uploadDur, t
 	ok := retErr == nil && result != nil
 
 	meta := perfMeta{
-		serviceAddr: ethcommon.BytesToAddress(sess.OrchestratorInfo.Address).Hex(),
+		serviceAddr: ethcommon.BytesToAddress(sess.OrchestratorInfo.RegisteredAddress()).Hex(),
 		resolvedIP:  frameworks.ResolvedIPForURL(endpoint),
 	}
 	if tp := sess.OrchestratorInfo.GetTicketParams(); tp != nil {

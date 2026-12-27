@@ -1069,8 +1069,8 @@ func emitFrameworksTranscodeOutcome(ctx context.Context, sess *BroadcastSession,
 	orchAddr := ""
 	orchURL := ""
 	if sess.OrchestratorInfo != nil {
-		if len(sess.OrchestratorInfo.Address) > 0 {
-			orchAddr = hexutil.Encode(sess.OrchestratorInfo.Address)
+		if addr := sess.OrchestratorInfo.RegisteredAddress(); len(addr) > 0 {
+			orchAddr = hexutil.Encode(addr)
 		}
 		orchURL = sess.OrchestratorInfo.Transcoder
 	}
@@ -1154,8 +1154,8 @@ func emitFrameworksAIOutcome(ctx context.Context, sess *BroadcastSession, pipeli
 	orchAddr := ""
 	orchURL := ""
 	if sess.OrchestratorInfo != nil {
-		if len(sess.OrchestratorInfo.Address) > 0 {
-			orchAddr = hexutil.Encode(sess.OrchestratorInfo.Address)
+		if addr := sess.OrchestratorInfo.RegisteredAddress(); len(addr) > 0 {
+			orchAddr = hexutil.Encode(addr)
 		}
 		orchURL = sess.OrchestratorInfo.Transcoder
 	}

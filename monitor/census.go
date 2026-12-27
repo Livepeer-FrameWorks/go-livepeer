@@ -1216,7 +1216,7 @@ func manifestIDTag(ctx context.Context, others ...tag.Mutator) []tag.Mutator {
 
 func orchInfoTags(orchInfo *lpnet.OrchestratorInfo) []tag.Mutator {
 	orchAddr := ""
-	if addr := orchInfo.GetAddress(); addr != nil {
+	if addr := orchInfo.RegisteredAddress(); addr != nil {
 		orchAddr = common.BytesToAddress(addr).String()
 	}
 	tags := []tag.Mutator{tag.Insert(census.kOrchestratorURI, orchInfo.GetTranscoder()), tag.Insert(census.kOrchestratorAddress, orchAddr)}

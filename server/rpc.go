@@ -195,10 +195,11 @@ func (bs *BroadcastSession) Transcoder() string {
 	return bs.OrchestratorInfo.Transcoder
 }
 
+// Address is the hex form of the orchestrator's registered on-chain address.
 func (bs *BroadcastSession) Address() string {
 	bs.lock.RLock()
 	defer bs.lock.RUnlock()
-	return hexutil.Encode(bs.OrchestratorInfo.Address)
+	return hexutil.Encode(bs.OrchestratorInfo.RegisteredAddress())
 }
 
 func (bs *BroadcastSession) Clone() *BroadcastSession {
