@@ -158,14 +158,15 @@ func TestPush_LargeRenditionsKeepBoundedMemoryAndStillAnswerWithData(t *testing.
 }
 
 // Segments of a normal live stream stay well inside the bound, so the memory
-// storage keeps serving its last twelve segments as before.
+// storage keeps serving its last twelve segments as before, also after the
+// stream has pushed more than the bound in total.
 func TestPush_SmallSegmentsKeepTheirPlaybackWindow(t *testing.T) {
 	require.True(t, pushResetWg.wait(), "timed out waiting for earlier tests")
 	s, cancel := setupServerWithCancel()
 	defer serverCleanup(s)
 	defer cancel()
 
-	const pushes = 14
+	const pushes = 80
 	seg := largeTSSegment(t, 1<<20)
 	for seq := 1; seq <= pushes; seq++ {
 		w := httptest.NewRecorder()
@@ -173,5 +174,5 @@ func TestPush_SmallSegmentsKeepTheirPlaybackWindow(t *testing.T) {
 		require.Equal(t, http.StatusServiceUnavailable, w.Code)
 	}
 	_, kept := storedBytes(t, s, "smallseg", "source", ".ts", pushes)
-	require.Equal(t, []int{3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, kept)
+	require.Equal(t, []int{69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80}, kept)
 }

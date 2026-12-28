@@ -771,7 +771,10 @@ func (n *LivepeerNode) transcodeSeg(ctx context.Context, config transcodeConfig,
 		// Incurs an additional download for topologies with T on local network!
 		url = seg.Name
 	} else {
-		// Need to store segment in our local OS
+		// Need to store segment in our local OS. The remote transcoder
+		// downloads it during the transcode below, so it stays stored until
+		// this segment's transcode is done.
+		defer HoldSegment(config.LocalOS, seg.SeqNo)()
 		var err error
 		name := fmt.Sprintf("%d.tempfile", seg.SeqNo)
 		url, err = config.LocalOS.SaveData(ctx, name, bytes.NewReader(seg.Data), nil, 0)

@@ -804,7 +804,7 @@ func getHLSSegmentHandler(s *LivepeerServer) func(url *url.URL) ([]byte, error) 
 		if os == nil {
 			return nil, vidplayer.ErrNotFound
 		}
-		data := os.GetData(segName)
+		data := core.ReadSegmentData(os, segName)
 		if len(data) > 0 {
 			return data, nil
 		}

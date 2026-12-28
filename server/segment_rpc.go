@@ -219,6 +219,15 @@ func (h *lphttp) ServeSegment(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.orchestrator.TranscodeSeg(ctx, segData, &hlsStream)
 
+	// The renditions saved below stay stored until the gateway has downloaded
+	// them from the URLs in this answer. It does so right after reading the
+	// answer, with a client that gives up after half of common.HTTPTimeout, so
+	// past common.HTTPTimeout it is no longer downloading them.
+	release := func() {}
+	if err == nil {
+		release = core.HoldSegment(res.OS, uint64(segData.Seq))
+	}
+
 	// Upload to OS and construct segment result set
 	var segments []*net.TranscodedSegmentData
 	var pixels int64
@@ -253,6 +262,15 @@ func (h *lphttp) ServeSegment(w http.ResponseWriter, r *http.Request) {
 
 	// construct the response
 	var result net.TranscodeResult
+	var renditionURLs []string
+	if err == nil {
+		for _, s := range segments {
+			renditionURLs = append(renditionURLs, s.Url)
+		}
+		core.ReleaseSegmentAfterFetch(res.OS, renditionURLs, common.HTTPTimeout, release)
+	} else {
+		release()
+	}
 	if err != nil {
 		clog.Errorf(ctx, "Could not transcode err=%q", err)
 		result = net.TranscodeResult{Result: &net.TranscodeResult_Error{Error: err.Error()}}
