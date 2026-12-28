@@ -262,25 +262,10 @@ func readCPUSample(path string) cpuSample {
 	return cpuSample{}
 }
 
-// readMemAvailable reads MemAvailable from /proc/meminfo (kernel 3.14+).
+// readMemAvailable returns the memory this process can still use, within its
+// container's memory limit when it runs under one.
 func readMemAvailable() uint64 {
-	f, err := os.Open("/proc/meminfo")
-	if err != nil {
-		return math.MaxUint64
-	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "MemAvailable:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				kb := parseUint64(fields[1])
-				return kb * 1024
-			}
-		}
-	}
-	return math.MaxUint64
+	return memoryAvailable("/proc/meminfo", "/sys/fs/cgroup", "/proc/self/cgroup")
 }
 
 func parseUint64(s string) uint64 {
