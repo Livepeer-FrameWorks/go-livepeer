@@ -44,9 +44,14 @@ func hostMemAvailable(meminfo string) uint64 {
 
 // cgroupMemoryAvailable returns the smallest headroom of every cgroup v2 from
 // this process's own up to the root that sets memory.max: the limit less the
-// memory charged to that cgroup which the kernel cannot drop without swapping
-// (memory.current less the inactive file cache in memory.stat). ok is false
-// when no cgroup on the path sets a limit.
+// memory charged to that cgroup which the kernel cannot reclaim without
+// swapping. That is memory.current less the page cache on both file LRU lists
+// (active_file and inactive_file in memory.stat): at the limit the kernel
+// reclaims file cache from either list before it kills a process, and the
+// kernel's own MemAvailable, which hostMemAvailable reads, counts both lists
+// as available too. Swap-backed memory such as tmpfs and shared memory sits on
+// the anon lists and stays charged. ok is false when no cgroup on the path sets
+// a limit.
 func cgroupMemoryAvailable(root, procCgroup string) (avail uint64, ok bool) {
 	data, err := os.ReadFile(procCgroup)
 	if err != nil {
@@ -68,10 +73,7 @@ func cgroupMemoryAvailable(root, procCgroup string) (avail uint64, ok bool) {
 	for {
 		if limit, hasLimit := readCgroupMemoryValue(filepath.Join(dir, "memory.max")); hasLimit {
 			if current, hasCurrent := readCgroupMemoryValue(filepath.Join(dir, "memory.current")); hasCurrent {
-				used := current
-				if inactive := readCgroupInactiveFile(dir); inactive < used {
-					used -= inactive
-				}
+				used := current - min(current, readCgroupFileCache(dir))
 				headroom := uint64(0)
 				if limit > used {
 					headroom = limit - used
@@ -101,17 +103,20 @@ func readCgroupMemoryValue(path string) (uint64, bool) {
 	return v, err == nil
 }
 
-func readCgroupInactiveFile(dir string) uint64 {
+// readCgroupFileCache returns the page cache on a cgroup's active and inactive
+// file LRU lists.
+func readCgroupFileCache(dir string) uint64 {
 	data, err := os.ReadFile(filepath.Join(dir, "memory.stat"))
 	if err != nil {
 		return 0
 	}
+	var cache uint64
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "inactive_file" {
+		if len(fields) == 2 && (fields[0] == "active_file" || fields[0] == "inactive_file") {
 			v, _ := strconv.ParseUint(fields[1], 10, 64)
-			return v
+			cache += v
 		}
 	}
-	return 0
+	return cache
 }

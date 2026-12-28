@@ -60,6 +60,28 @@ func TestMemoryAvailableHonorsTheContainerMemoryLimit(t *testing.T) {
 	require.Equal(t, uint64(testGiB/2), h.available())
 }
 
+// Page cache on the active LRU list is reclaimed before the kernel kills a
+// process at the cgroup's limit, just like inactive cache, so a container whose
+// charge is mostly recently read files still has that memory available.
+// Swap-backed memory such as tmpfs stays charged.
+func TestMemoryAvailableCountsActivePageCacheAsAvailable(t *testing.T) {
+	h := newFakeMemoryHost(t)
+	// 4 GiB limit, 3.9 GiB charged: 0.5 GiB anon, 0.4 GiB tmpfs and 3 GiB of
+	// file cache of which 2.75 GiB is active.
+	h.cgroup(h.own, "4294967296", "4187593113",
+		"anon 536870912\nfile 3650722201\nshmem 429496729\nactive_anon 0\ninactive_anon 966367641\nactive_file 2952790016\ninactive_file 268435456\n")
+	// Charged and not reclaimable: 4187593113 - 2952790016 - 268435456.
+	require.Equal(t, uint64(4294967296-966367641), h.available())
+}
+
+// A cgroup whose whole charge is reclaimable file cache has its whole limit
+// available.
+func TestMemoryAvailableCountsAChargeOfOnlyFileCacheAsAvailable(t *testing.T) {
+	h := newFakeMemoryHost(t)
+	h.cgroup(h.own, "1073741824", "1073741824", "anon 0\nfile 1073741824\nactive_file 0\ninactive_file 1073741824\n")
+	require.Equal(t, uint64(testGiB), h.available())
+}
+
 // A limit on an enclosing cgroup is shared with its other children and applies
 // when it leaves less than the process's own.
 func TestMemoryAvailableHonorsAnEnclosingLimit(t *testing.T) {
