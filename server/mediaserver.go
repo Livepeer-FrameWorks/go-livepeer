@@ -627,7 +627,7 @@ func (s *LivepeerServer) registerConnection(ctx context.Context, rtmpStrm stream
 		params.Resolution = fmt.Sprintf("%vx%v", rtmpStrm.Width(), rtmpStrm.Height())
 	}
 	if params.OS == nil {
-		params.OS = drivers.NodeStorage.NewSession(string(mid))
+		params.OS = core.NewSegmentStore(drivers.NodeStorage.NewSession(string(mid)))
 	}
 	storage := params.OS
 
@@ -1222,6 +1222,9 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 		clog.Infof(ctx, "Segment pays for an orchestrator session setup seqNo=%d budget=%s processing=%s",
 			seq, budget.total, budget.processingDeadline().Sub(received))
 	}
+	// The renditions are read back from memory storage for the response below,
+	// so this segment's files stay stored until the response is written.
+	defer core.HoldSegment(cxn.pl.GetOSSession(), seq)()
 	urls, err := cxn.processSegmentDeduped(ctx, seg, &segPar, budget)
 	if err != nil {
 		if errors.Is(err, errNoOrchs) || errors.Is(err, errDiscovery) {
@@ -1250,7 +1253,7 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 	}
 	renditionData := make([][]byte, len(urls))
 	// find data in local storage
-	memOS, ok := cxn.pl.GetOSSession().(*drivers.MemorySession)
+	memOS, ok := cxn.pl.GetOSSession().(interface{ GetData(string) []byte })
 	if ok {
 		for i, fname := range urls {
 			data := memOS.GetData(fname)

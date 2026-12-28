@@ -1198,6 +1198,9 @@ func processSegment(ctx context.Context, cxn *rtmpConnection, seg *stream.HLSSeg
 		return nil, err
 	}
 	name := fmt.Sprintf("%s/%d%s", vProfile.Name, seg.SeqNo, ext)
+	// Keeps the segment's source and renditions stored while it is processed,
+	// including when processing continues after its push gave up.
+	defer core.HoldSegment(cpl.GetOSSession(), seg.SeqNo)()
 	ros := cpl.GetRecordOSSession()
 	segDurMs := getSegDurMsString(seg)
 
