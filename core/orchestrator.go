@@ -874,7 +874,7 @@ func (n *LivepeerNode) transcodeSegmentLoop(logCtx context.Context, md *SegTrans
 		return fmt.Errorf("Missing local storage")
 	}
 
-	los := drivers.NodeStorage.NewSession(md.AuthToken.SessionId)
+	los := NewSegmentStore(drivers.NodeStorage.NewSession(md.AuthToken.SessionId))
 
 	// determine appropriate OS to use
 	os := drivers.NewSessionWithHTTPClient(FromNetOsInfo(md.OS), internalBlockedHTTPClient)
