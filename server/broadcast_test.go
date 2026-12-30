@@ -1601,7 +1601,7 @@ func TestProcessSegment_HedgesSlowOrchestrator(t *testing.T) {
 
 	seg := &stream.HLSSegment{Data: []byte("dummy"), Duration: 1.0}
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	pctx, pcancel := context.WithDeadline(ctx, budget.deadline())
 	defer pcancel()
 	urls, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)
@@ -1624,7 +1624,7 @@ func TestProcessSegment_HedgesSlowOrchestrator(t *testing.T) {
 // push does.
 func processBudgeted(ctx context.Context, cxn *rtmpConnection, seg *stream.HLSSegment) ([]string, time.Duration, segmentBudget, error) {
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	pctx, pcancel := context.WithDeadline(ctx, budget.processingDeadline())
 	defer pcancel()
 	urls, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)
@@ -1900,7 +1900,7 @@ func TestProcessSegment_BudgetedVODRetriesPastMaxAttempts(t *testing.T) {
 	cxn.params.Workload = core.WorkloadVOD
 
 	seg := &stream.HLSSegment{Data: []byte("dummy"), Duration: 2.0}
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, time.Now())
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, time.Now())
 	pctx, pcancel := context.WithDeadline(ctx, budget.deadline())
 	defer pcancel()
 	urls, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)

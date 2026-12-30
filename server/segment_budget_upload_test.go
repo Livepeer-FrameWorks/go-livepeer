@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/livepeer/go-livepeer/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -102,6 +103,21 @@ func TestPush_SlowUploadDoesNotSpendTheSegmentBudget(t *testing.T) {
 	require.Equal(t, http.StatusOK, code, "took=%s", took)
 	assert.EqualValues(t, 1, calls.Load())
 	assert.Less(t, took, 1800*time.Millisecond+3*time.Second, "the answer comes within upload + budget")
+}
+
+// A vod stream's deadlineMs does not end a segment that its minSpeed still gives
+// time: 2 s at minSpeed 1 may take 3 s, so an orchestrator that needs 1.5 s
+// answers in time although the stream's deadlineMs is 1 s.
+func TestPush_VODSegmentGetsTheTimeItsMinSpeedAllows(t *testing.T) {
+	s, calls := warmSessionStream(t, 1500*time.Millisecond)
+	params := s.rtmpConnections["mani"].params
+	params.Workload, params.DeadlineMs, params.MinSpeed = core.WorkloadVOD, 1000, 1
+	data := validPushSegment(t)
+
+	code, took, err := postThroughServer(t, s, "/live/mani/5.ts", bytes.NewReader(data), len(data), 10*time.Second)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, code, "took=%s", took)
+	assert.EqualValues(t, 1, calls.Load())
 }
 
 // An upload that stalls is bounded by the body read deadline, apart from the

@@ -205,6 +205,8 @@ func (cxn *rtmpConnection) processSegmentDeduped(ctx context.Context, seg *strea
 		if urls, ok := cxn.cachedSegURLs(seg.SeqNo, hash); ok {
 			return urls, nil
 		}
+		cxn.setSegInWork(seg.SeqNo, true)
+		defer cxn.setSegInWork(seg.SeqNo, false)
 		pctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), budget.processingDeadline())
 		defer cancel()
 		pbudget := budget
@@ -268,4 +270,29 @@ func (cxn *rtmpConnection) segFetchingResult(key string) bool {
 	cxn.segCacheMu.Lock()
 	defer cxn.segCacheMu.Unlock()
 	return cxn.segFetching[key]
+}
+
+func (cxn *rtmpConnection) setSegInWork(seq uint64, running bool) {
+	cxn.segCacheMu.Lock()
+	defer cxn.segCacheMu.Unlock()
+	if !running {
+		delete(cxn.segsInWork, seq)
+		return
+	}
+	if cxn.segsInWork == nil {
+		cxn.segsInWork = make(map[uint64]struct{})
+	}
+	cxn.segsInWork[seq] = struct{}{}
+}
+
+// segsInWorkBesides is how many other segments of the stream are being
+// transcoded, which the stream's orchestrator session works on before seq.
+func (cxn *rtmpConnection) segsInWorkBesides(seq uint64) int {
+	cxn.segCacheMu.Lock()
+	defer cxn.segCacheMu.Unlock()
+	n := len(cxn.segsInWork)
+	if _, ok := cxn.segsInWork[seq]; ok {
+		n--
+	}
+	return n
 }

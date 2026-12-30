@@ -44,6 +44,8 @@ Every segment pushed to `/live/<manifest>/<seq>.<ext>` gets a response budget `B
 2. Otherwise the stream's `deadlineMs`: the auth webhook response field `deadlineMs` when an auth webhook is configured, or the first request's header value when it is not. It is fixed for the life of the stream.
 3. Otherwise `segment duration + 1000 ms` for `workload: "live"` (and when no workload is set), and `30000 ms` for `workload: "vod"`.
 
+For `workload: "vod"` with a `minSpeed`, the stream's budget in rules 1 to 3 is never below `(segment duration / minSpeed + 1000 ms) x (1 + segments ahead)`, up to `3600000 ms`: an orchestrator may take that long, so a shorter `deadlineMs` would end a long segment that is on time. Segments ahead are the stream's other segments that the gateway is transcoding. With `deadlineMs` 30000 and `minSpeed` 0.5 a 2 s segment still gets 30 s and a 40 s segment gets 81 s. A smaller `deadlineMs` in the request itself still applies.
+
 The segment duration is the `Content-Duration` request header in milliseconds (2000 when absent). For live the edge should send `deadlineMs = Content-Duration + 1000` on every request and give up no earlier than that, except on a session's first segment (below).
 
 ### First segment: session setup allowance

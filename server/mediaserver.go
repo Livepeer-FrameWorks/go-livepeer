@@ -124,6 +124,8 @@ type rtmpConnection struct {
 	// have an orchestrator's result and are fetching its renditions. Only the
 	// processing goroutine of a key sets and clears its entry.
 	segFetching map[string]bool
+	// segsInWork holds the sequence numbers whose transcode is running.
+	segsInWork map[uint64]struct{}
 	// sessionUsed is set once a session warm-up or a segment used the
 	// stream's orchestrator sessions; segmentUsedSessions once a segment did.
 	// Both are guarded by mu.
@@ -1216,9 +1218,10 @@ func (s *LivepeerServer) HandlePush(w http.ResponseWriter, r *http.Request) {
 	if ingestConfig != nil {
 		requestDeadlineMs = ingestConfig.DeadlineMs
 	}
-	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, received)
+	segsAhead := cxn.segsInWorkBesides(seg.SeqNo)
+	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, segsAhead, received)
 	if seg.SeqNo == 0 || cxn.sessManager.sessionSetupPending() {
-		budget = resolveSessionSetupBudget(cxn.params, requestDeadlineMs, seg.Duration, received)
+		budget = resolveSessionSetupBudget(cxn.params, requestDeadlineMs, seg.Duration, segsAhead, received)
 		clog.Infof(ctx, "Segment pays for an orchestrator session setup seqNo=%d budget=%s processing=%s",
 			seq, budget.total, budget.processingDeadline().Sub(received))
 	}

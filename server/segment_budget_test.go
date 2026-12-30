@@ -24,16 +24,16 @@ func TestResolveSegmentBudget(t *testing.T) {
 	live := &core.StreamParameters{Workload: core.WorkloadLive}
 	vod := &core.StreamParameters{Workload: core.WorkloadVOD}
 
-	assert.Equal(3*time.Second, resolveSegmentBudget(live, 0, 2.0, now).total, "live falls back to segDur + 1s")
-	assert.Equal(3*time.Second, resolveSegmentBudget(nil, 0, 2.0, now).total, "no workload is live")
-	assert.Equal(30*time.Second, resolveSegmentBudget(vod, 0, 2.0, now).total)
-	assert.Equal(2500*time.Millisecond, resolveSegmentBudget(live, 2500, 2.0, now).total, "request deadline wins")
+	assert.Equal(3*time.Second, resolveSegmentBudget(live, 0, 2.0, 0, now).total, "live falls back to segDur + 1s")
+	assert.Equal(3*time.Second, resolveSegmentBudget(nil, 0, 2.0, 0, now).total, "no workload is live")
+	assert.Equal(30*time.Second, resolveSegmentBudget(vod, 0, 2.0, 0, now).total)
+	assert.Equal(2500*time.Millisecond, resolveSegmentBudget(live, 2500, 2.0, 0, now).total, "request deadline wins")
 	vod.DeadlineMs = 20000
-	assert.Equal(20*time.Second, resolveSegmentBudget(vod, 0, 2.0, now).total, "stream deadline")
-	assert.Equal(20*time.Second, resolveSegmentBudget(vod, 45000, 2.0, now).total, "stream deadline caps the request")
-	assert.Equal(15*time.Second, resolveSegmentBudget(vod, 15000, 2.0, now).total)
+	assert.Equal(20*time.Second, resolveSegmentBudget(vod, 0, 2.0, 0, now).total, "stream deadline")
+	assert.Equal(20*time.Second, resolveSegmentBudget(vod, 45000, 2.0, 0, now).total, "stream deadline caps the request")
+	assert.Equal(15*time.Second, resolveSegmentBudget(vod, 15000, 2.0, 0, now).total)
 
-	b := resolveSegmentBudget(live, 0, 2.0, now)
+	b := resolveSegmentBudget(live, 0, 2.0, 0, now)
 	assert.Equal(now.Add(3*time.Second), b.deadline())
 	assert.Equal(now.Add(2500*time.Millisecond), b.respondBy())
 	assert.Equal(b.deadline(), b.processingDeadline(), "a steady segment's processing ends with its budget")
@@ -58,13 +58,56 @@ func TestResolveSessionSetupBudget(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			b := resolveSessionSetupBudget(c.params, c.requestDeadlineMs, 2.0, now)
+			b := resolveSessionSetupBudget(c.params, c.requestDeadlineMs, 2.0, 0, now)
 			assert.Equal(t, c.total, b.total)
 			assert.Equal(t, now.Add(c.total), b.deadline())
 			assert.Equal(t, now.Add(c.total-segmentResponseMargin), b.respondBy())
 			assert.Equal(t, now.Add(c.processing), b.processingDeadline())
 		})
 	}
+}
+
+// A stream's minSpeed says how long an orchestrator may take over a segment, so
+// the stream's deadlineMs never ends a segment sooner than that.
+func TestSegmentBudgetCoversTheStreamsMinSpeed(t *testing.T) {
+	now := time.Now()
+	vod := &core.StreamParameters{Workload: core.WorkloadVOD, DeadlineMs: 30000, MinSpeed: 0.5}
+	cases := []struct {
+		name              string
+		params            *core.StreamParameters
+		requestDeadlineMs int
+		segDur            float64
+		ahead             int
+		total, setup      time.Duration
+	}{
+		{"a short segment keeps the stream deadline", vod, 45000, 2, 0, 30 * time.Second, 32 * time.Second},
+		{"a long segment gets its duration at minSpeed plus a second", vod, 81000, 40, 0, 81 * time.Second, 81 * time.Second},
+		{"the edge asks for its setup allowance too", vod, 83000, 40, 0, 81 * time.Second, 83 * time.Second},
+		{"the edge asks for no deadline", vod, 0, 40, 0, 81 * time.Second, 83 * time.Second},
+		{"the edge asks for less", vod, 20000, 40, 0, 20 * time.Second, 20 * time.Second},
+		{"segments of the stream still being transcoded come first", vod, 63000, 10, 2, 63 * time.Second, 63 * time.Second},
+		{"the edge cannot claim segments ahead that are not there", vod, 63000, 10, 0, 30 * time.Second, 32 * time.Second},
+		{"never more than the largest deadlineMs", vod, maxIngestDeadlineMs, 7200, 0, time.Hour, time.Hour},
+		{"no minSpeed", &core.StreamParameters{Workload: core.WorkloadVOD, DeadlineMs: 30000}, 81000, 40, 0, 30 * time.Second, 32 * time.Second},
+		{"live", &core.StreamParameters{Workload: core.WorkloadLive, DeadlineMs: 3000, MinSpeed: 0.5}, 81000, 40, 0, 3 * time.Second, 5 * time.Second},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.total, resolveSegmentBudget(c.params, c.requestDeadlineMs, c.segDur, c.ahead, now).total)
+			assert.Equal(t, c.setup, resolveSessionSetupBudget(c.params, c.requestDeadlineMs, c.segDur, c.ahead, now).total)
+		})
+	}
+}
+
+func TestSegsInWorkBesides(t *testing.T) {
+	cxn := &rtmpConnection{}
+	assert.Zero(t, cxn.segsInWorkBesides(1))
+	cxn.setSegInWork(1, true)
+	cxn.setSegInWork(2, true)
+	assert.Equal(t, 2, cxn.segsInWorkBesides(3))
+	assert.Equal(t, 1, cxn.segsInWorkBesides(2), "a segment sent again does not wait for itself")
+	cxn.setSegInWork(1, false)
+	assert.Zero(t, cxn.segsInWorkBesides(2))
 }
 
 // The stream's next segment pays for a session setup until a session on the
@@ -90,7 +133,7 @@ func TestSessionSetupPending(t *testing.T) {
 }
 
 func TestSegmentBudget_OneHedgePerSegment(t *testing.T) {
-	b := resolveSegmentBudget(nil, 0, 2.0, time.Now())
+	b := resolveSegmentBudget(nil, 0, 2.0, 0, time.Now())
 	copyOfB := b
 	assert.True(t, b.takeHedge())
 	assert.False(t, copyOfB.takeHedge(), "the hedge allowance is shared by every attempt of the segment")
@@ -132,7 +175,7 @@ func TestProcessSegment_WaitsForDiscoveryWithinBudget(t *testing.T) {
 	cxn := budgetTestConnection(bsm)
 
 	seg := &stream.HLSSegment{Data: []byte("dummy"), Duration: 2.0}
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, time.Now())
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, time.Now())
 	pctx, pcancel := context.WithDeadline(ctx, budget.deadline())
 	defer pcancel()
 	urls, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)
@@ -152,7 +195,7 @@ func TestProcessSegment_NoOrchestratorWaitsOutBudget(t *testing.T) {
 	cxn := budgetTestConnection(bsm)
 	seg := &stream.HLSSegment{Data: []byte("dummy"), Duration: 0.5}
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	pctx, pcancel := context.WithDeadline(context.Background(), budget.deadline())
 	defer pcancel()
 	_, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)
@@ -179,7 +222,7 @@ func TestProcessSegmentDeduped_RecoversPanic(t *testing.T) {
 	cxn := budgetTestConnection(bsmWithSessListExt(nil, nil, true))
 	cxn.pl = nil // processSegment dereferences the playlist
 	seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: 9, Duration: 2.0}
-	_, err := cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, seg.Duration, time.Now()))
+	_, err := cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, time.Now()))
 	assert.ErrorIs(t, err, errSegmentPanic)
 	assert.Equal(t, 500, pushErrorStatus(err))
 }
@@ -198,7 +241,7 @@ func TestProcessSegmentDeduped_SurvivesLeaderCancel(t *testing.T) {
 	leaderCtx, leaderCancel := context.WithCancel(context.Background())
 	leaderErr := make(chan error, 1)
 	go func() {
-		_, err := cxn.processSegmentDeduped(leaderCtx, seg, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, seg.Duration, time.Now()))
+		_, err := cxn.processSegmentDeduped(leaderCtx, seg, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, time.Now()))
 		leaderErr <- err
 	}()
 	time.Sleep(100 * time.Millisecond)
@@ -207,7 +250,7 @@ func TestProcessSegmentDeduped_SurvivesLeaderCancel(t *testing.T) {
 
 	// Each push carries its own segment, as HandlePush builds one per request.
 	repost := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: 5, Duration: 2.0}
-	urls, err := cxn.processSegmentDeduped(context.Background(), repost, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, repost.Duration, time.Now()))
+	urls, err := cxn.processSegmentDeduped(context.Background(), repost, &core.SegmentParameters{}, resolveSegmentBudget(cxn.params, 0, repost.Duration, 0, time.Now()))
 	require.NoError(t, err)
 	assert.Len(t, urls, 1)
 	assert.EqualValues(t, 1, calls.Load(), "the re-POST must join, not transcode again")
@@ -225,7 +268,7 @@ func TestProcessSegmentDeduped_RespondsBeforeDeadline(t *testing.T) {
 	seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: 6, Duration: 1.0}
 
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	_, err := cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, budget)
 	took := time.Since(start)
 	require.ErrorIs(t, err, errSegmentBudgetExhausted)
@@ -289,7 +332,7 @@ func TestProcessSegmentDeduped_ColdFirstSegmentWaitsForRenditionsInHand(t *testi
 	seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: 0, Duration: 1.0}
 
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	urls, err := cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, budget)
 	took := time.Since(start)
 	require.NoError(t, err, "took=%s respondBy=%s", took, budget.respondBy().Sub(start))
@@ -313,7 +356,7 @@ func TestProcessSegmentDeduped_RenditionsInHandHoldEndsAtDeadline(t *testing.T) 
 	seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: 0, Duration: 1.0}
 
 	start := time.Now()
-	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, start)
+	budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, start)
 	_, err := cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, budget)
 	took := time.Since(start)
 	require.ErrorIs(t, err, errSegmentBudgetExhausted)
@@ -343,7 +386,7 @@ func TestProcessSegment_SessionSetupRoundTripIsNotSlowness(t *testing.T) {
 
 	process := func(seq uint64) {
 		seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: seq, Duration: 2.0}
-		budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, time.Now())
+		budget := resolveSegmentBudget(cxn.params, 0, seg.Duration, 0, time.Now())
 		pctx, pcancel := context.WithDeadline(ctx, budget.deadline())
 		defer pcancel()
 		urls, err := processSegment(withSegmentBudget(pctx, budget), cxn, seg, nil)
@@ -464,7 +507,7 @@ func TestSubmitSegment_CutSubmissionIsNotAFailure(t *testing.T) {
 				var stop context.CancelFunc
 				ctx, stop = context.WithTimeout(ctx, tc.deadline)
 				defer stop()
-				ctx = withSegmentBudget(ctx, resolveSegmentBudget(sess.Params, int(tc.deadline.Milliseconds()), 2.0, time.Now()))
+				ctx = withSegmentBudget(ctx, resolveSegmentBudget(sess.Params, int(tc.deadline.Milliseconds()), 2.0, 0, time.Now()))
 			}
 			go func() {
 				<-arrived

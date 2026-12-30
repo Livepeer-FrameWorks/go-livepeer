@@ -53,7 +53,7 @@ func singleOrchConnection(t *testing.T, handler http.HandlerFunc, warm bool) (*r
 // requestDeadlineMs starting now.
 func pushDeduped(cxn *rtmpConnection, seq uint64, requestDeadlineMs int) ([]string, error) {
 	seg := &stream.HLSSegment{Data: []byte("dummy"), SeqNo: seq, Duration: 2.0}
-	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, time.Now())
+	budget := resolveSegmentBudget(cxn.params, requestDeadlineMs, seg.Duration, 0, time.Now())
 	return cxn.processSegmentDeduped(context.Background(), seg, &core.SegmentParameters{}, budget)
 }
 

@@ -31,6 +31,9 @@ import (
 //   - otherwise segment duration + liveBudgetSlack for live, and
 //     vodDefaultBudget for vod.
 //
+// For vod with a minSpeed the stream's budget is never below what that speed
+// takes (see minSpeedBudget).
+//
 // A segment that a session still has to be set up for (see
 // resolveSessionSetupBudget) gets sessionSetupAllowance on top. One
 // orchestrator submission runs until processing ends; hedging, not a
@@ -126,10 +129,24 @@ func segmentBudgetFromContext(ctx context.Context) (segmentBudget, bool) {
 	return b, ok
 }
 
+// minSpeedBudget is how long a vod stream's minSpeed lets a segment take: its
+// duration at that speed plus a second, for the segment and for each of the
+// stream's segsAhead that its orchestrator session works on before it. 0 for a
+// stream without a minSpeed.
+func minSpeedBudget(params *core.StreamParameters, segDurSec float64, segsAhead int) time.Duration {
+	if params == nil || params.Workload != core.WorkloadVOD || params.MinSpeed <= 0 {
+		return 0
+	}
+	const longest = float64(maxIngestDeadlineMs) / 1000
+	seconds := (math.Max(segDurSec, 0)/params.MinSpeed + 1) * float64(1+segsAhead)
+	return time.Duration(math.Min(seconds, longest) * float64(time.Second))
+}
+
 // resolveSegmentBudget returns B for one segment. requestDeadlineMs is the
-// deadlineMs of the request carrying the segment (0 when absent).
-func resolveSegmentBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, start time.Time) segmentBudget {
-	return resolveBudget(params, requestDeadlineMs, segDurSec, start, 0)
+// deadlineMs of the request carrying the segment (0 when absent), segsAhead how
+// many other segments of the stream are being transcoded.
+func resolveSegmentBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, segsAhead int, start time.Time) segmentBudget {
+	return resolveBudget(params, requestDeadlineMs, segDurSec, segsAhead, start, 0)
 }
 
 // resolveSessionSetupBudget returns the budget of a segment that pays for
@@ -146,11 +163,11 @@ func resolveSegmentBudget(params *core.StreamParameters, requestDeadlineMs int, 
 //     even when the request's own deadline ends earlier, so the edge's
 //     re-POST of a segment it sent with its steady deadline joins the
 //     transcode instead of finding it cancelled.
-func resolveSessionSetupBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, start time.Time) segmentBudget {
-	return resolveBudget(params, requestDeadlineMs, segDurSec, start, sessionSetupAllowance)
+func resolveSessionSetupBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, segsAhead int, start time.Time) segmentBudget {
+	return resolveBudget(params, requestDeadlineMs, segDurSec, segsAhead, start, sessionSetupAllowance)
 }
 
-func resolveBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, start time.Time, allowance time.Duration) segmentBudget {
+func resolveBudget(params *core.StreamParameters, requestDeadlineMs int, segDurSec float64, segsAhead int, start time.Time, allowance time.Duration) segmentBudget {
 	var streamDeadlineMs int
 	var workload string
 	if params != nil {
@@ -158,13 +175,17 @@ func resolveBudget(params *core.StreamParameters, requestDeadlineMs int, segDurS
 		workload = params.Workload
 	}
 	streamDeadline := time.Duration(streamDeadlineMs) * time.Millisecond
+	atMinSpeed := minSpeedBudget(params, segDurSec, segsAhead)
+	if streamDeadlineMs > 0 {
+		streamDeadline = max(streamDeadline, atMinSpeed)
+	}
 	// own is the budget the gateway derives without a request deadline.
 	var own time.Duration
 	switch {
 	case streamDeadlineMs > 0:
 		own = streamDeadline
 	case workload == core.WorkloadVOD:
-		own = vodDefaultBudget
+		own = max(vodDefaultBudget, atMinSpeed)
 	default:
 		own = time.Duration(math.Max(segDurSec, 0)*float64(time.Second)) + liveBudgetSlack
 	}
